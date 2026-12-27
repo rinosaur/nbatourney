@@ -1,0 +1,14 @@
+{
+  "name": "nba2k27-simulator",
+  "version": "1.0.0",
+  "description": "NBA 2K27 Ultimate Full-Game & Tournament Simulator featuring all 30 Current and all 30 All-Time NBA Rosters",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/simulator.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
