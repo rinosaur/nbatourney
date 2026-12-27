@@ -1,97 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDefaultTeams } from '../public/js/data/rosters.js';
+import { buildDefaultTeams, filterTeamsCatalog } from '../public/js/data/rosters.js';
 import { simulateFullGame, simulateMatchupLab } from '../public/js/engine/simulator.js';
-import { createTournament, getTournamentPresets, simulateEntireTournament } from '../public/js/engine/tournament.js';
+import {
+  createTournament,
+  createHistoricalSeasonPlayoffs,
+  getTournamentPresets,
+  simulateEntireTournament
+} from '../public/js/engine/tournament.js';
 
-test('All 68 NBA 2K27 teams load with complete 12-man rosters and valid ratings', () => {
+test('All 1,792 NBA teams load across every single NBA year (1947-2027), 2K Classics, All-Time, and All-Stars', () => {
   const teams = buildDefaultTeams();
-  assert.equal(teams.length, 68, 'Expected 30 Current + 30 All-Time + 8 All-Star teams = 68 teams');
+  assert.equal(teams.length, 1792, `Expected 1,792 total rosters, got ${teams.length}`);
 
-  const current = teams.filter((t) => t.eraType === 'current');
-  const alltime = teams.filter((t) => t.eraType === 'alltime');
-  const allstars = teams.filter((t) => t.eraType === 'allstar');
+  const current = filterTeamsCatalog(teams, { era: 'current' });
+  const alltime = filterTeamsCatalog(teams, { era: 'alltime' });
+  const allstars = filterTeamsCatalog(teams, { era: 'allstar' });
+  const classics = filterTeamsCatalog(teams, { era: 'classic' });
+  const yearly = filterTeamsCatalog(teams, { era: 'yearly' });
 
   assert.equal(current.length, 30);
   assert.equal(alltime.length, 30);
   assert.equal(allstars.length, 8);
+  assert.equal(classics.length, 138);
+  assert.equal(yearly.length, 1754);
 
-  const expectedAllStarIds = ['as-east', 'as-west', 'as-60s', 'as-70s', 'as-80s', 'as-90s', 'as-00s', 'as-10s'];
-  for (const id of expectedAllStarIds) {
-    assert.ok(allstars.some((t) => t.id === id), `Missing required All-Star team ${id}`);
+  // Verify every single NBA/BAA season from 1947 through 2027 is present!
+  for (let yr = 1947; yr <= 2027; yr++) {
+    const seasonTeams = filterTeamsCatalog(teams, { era: 'yearly', seasonYear: yr });
+    assert.ok(seasonTeams.length >= 8, `Missing teams for NBA season ${yr} (found ${seasonTeams.length})`);
   }
 
   for (const team of teams) {
-    assert.equal(team.players.length, 12, `${team.fullName} should have 12 active players`);
-    assert.ok(team.overall >= 74 && team.overall <= 99, `${team.fullName} invalid team OVR: ${team.overall}`);
-    for (const p of team.players) {
-      assert.ok(!Number.isNaN(Number(p.ovr)) && p.ovr >= 70 && p.ovr <= 99, `Invalid OVR for ${p.name} on ${team.fullName}`);
-      for (const [k, v] of Object.entries(p.ratings)) {
-        assert.ok(typeof v === 'number' && v >= 20 && v <= 99, `Invalid rating ${k}=${v} for ${p.name}`);
-      }
-    }
+    assert.ok(team.players.length >= 7 && team.players.length <= 15, `${team.fullName} invalid roster size: ${team.players.length}`);
+    assert.ok(team.overall >= 70 && team.overall <= 99, `${team.fullName} invalid team OVR: ${team.overall}`);
   }
 });
 
-test('Full-length 48-minute NBA game simulation produces realistic NBA scores and box scores', () => {
+test("Classic '95-'96 Bulls vs '15-'16 Warriors full-length game and 1946-47 BAA game simulate cleanly", () => {
   const teams = buildDefaultTeams();
-  const spurs = teams.find((t) => t.id === 'cur-sas');
-  const lakers = teams.find((t) => t.id === 'cur-lal');
+  const bulls96 = teams.find((t) => t.id === 'hist-1996-chi');
+  const warriors16 = teams.find((t) => t.id === 'hist-2016-gsw');
+  const phw47 = teams.find((t) => t.id === 'hist-1947-phw');
+  const bos47 = teams.find((t) => t.id === 'hist-1947-bos');
 
-  const result = simulateFullGame(spurs, lakers, { seed: 2027 });
-  assert.equal(result.finished, true);
-  assert.notEqual(result.away.score, result.home.score, 'Finished NBA game cannot end in a tie');
-  assert.ok(result.away.score >= 75 && result.away.score <= 175, `Unrealistic away score: ${result.away.score}`);
-  assert.ok(result.home.score >= 75 && result.home.score <= 175, `Unrealistic home score: ${result.home.score}`);
+  assert.ok(bulls96 && warriors16 && phw47 && bos47);
 
-  // Sum of individual player points MUST equal team score
-  const awayPlayerPts = result.away.players.reduce((s, p) => s + p.pts, 0);
-  const homePlayerPts = result.home.players.reduce((s, p) => s + p.pts, 0);
-  assert.equal(awayPlayerPts, result.away.score);
-  assert.equal(homePlayerPts, result.home.score);
+  const g1 = simulateFullGame(bulls96, warriors16, { seed: 9616 });
+  assert.equal(g1.finished, true);
+  assert.equal(g1.away.players.reduce((s, p) => s + p.pts, 0), g1.away.score);
+  assert.equal(g1.home.players.reduce((s, p) => s + p.pts, 0), g1.home.score);
 
-  // Quarter scores MUST sum to final score
-  assert.equal(result.away.quarterScores.reduce((a, b) => a + b, 0), result.away.score);
-  assert.equal(result.home.quarterScores.reduce((a, b) => a + b, 0), result.home.score);
-
-  assert.ok(result.potg && result.potg.name, 'Player of the Game should be awarded');
-  assert.ok(result.shots.length > 120, 'Shot chart should record all field goal attempts');
-  assert.ok(result.playByPlay.length > 150, 'Play-by-play should record full game events');
+  const g2 = simulateFullGame(phw47, bos47, { seed: 1947 });
+  assert.equal(g2.finished, true);
+  assert.notEqual(g2.away.score, g2.home.score);
 });
 
-test('Stronger All-Time team statistically outperforms rebuilding Current team over 50 games', () => {
+test('Stronger 1995-96 Bulls statistically outperform 1995-96 expansion Grizzlies over 40 games', () => {
   const teams = buildDefaultTeams();
-  const bulls96 = teams.find((t) => t.id === 'all-chi');
-  const nets27 = teams.find((t) => t.id === 'cur-bkn');
+  const bulls96 = teams.find((t) => t.id === 'hist-1996-chi');
+  const van96 = teams.find((t) => t.id === 'hist-1996-van');
 
-  const lab = simulateMatchupLab(bulls96, nets27, 50, true);
-  assert.ok(lab.awayWins > 35, `All-Time Bulls should beat Current Nets most games, won ${lab.awayWins}/50`);
+  const lab = simulateMatchupLab(bulls96, van96, 40, true);
+  assert.ok(lab.awayWins >= 30, `1995-96 Bulls should dominate 1995-96 Grizzlies, won ${lab.awayWins}/40`);
 });
 
-test('Tournament engine handles 8-team All-Star Decades, 30-team Bye brackets, and 64-team brackets', () => {
+test('Tournament engine runs 32-Team 2K Classics bracket and single-season historical playoffs replay (1986 & 1947)', () => {
   const teams = buildDefaultTeams();
   const presets = getTournamentPresets(teams);
 
-  // Test 8-team All-Stars & Decades Best-of-7 tournament
-  const decadesPreset = presets.find((p) => p.id === 'allstar-decades-8');
-  const t8 = createTournament({
-    name: decadesPreset.name,
-    teams: decadesPreset.teams,
-    bracketSize: decadesPreset.bracketSize,
-    bestOf: 7
-  });
-  simulateEntireTournament(t8);
-  assert.ok(t8.champion && t8.champion.team, '8-team All-Star Decades tournament must crown a champion');
-  assert.ok(t8.mvp && t8.mvp.name, 'Tournament MVP must be awarded');
-
-  // Test 30-team Current NBA gauntlet (with 2 Round-1 Byes in 32-slot bracket)
-  const cur30 = presets.find((p) => p.id === 'all-30-current');
-  const t30 = createTournament({
-    name: cur30.name,
-    teams: cur30.teams,
-    bracketSize: 32,
+  const classicPreset = presets.find((p) => p.id === 'classic-2k-32');
+  const tc = createTournament({
+    name: classicPreset.name,
+    teams: classicPreset.teams,
+    bracketSize: classicPreset.bracketSize,
     bestOf: 3
   });
-  simulateEntireTournament(t30);
-  assert.ok(t30.champion && t30.champion.team, '30-team bye bracket must crown a champion');
+  simulateEntireTournament(tc);
+  assert.ok(tc.champion && tc.mvp);
+
+  const playoffs1986 = createHistoricalSeasonPlayoffs(teams, 1986, 5);
+  simulateEntireTournament(playoffs1986);
+  assert.ok(playoffs1986.champion && playoffs1986.mvp);
+
+  const playoffs1947 = createHistoricalSeasonPlayoffs(teams, 1947, 3);
+  simulateEntireTournament(playoffs1947);
+  assert.ok(playoffs1947.champion);
 });

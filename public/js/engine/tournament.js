@@ -14,7 +14,7 @@ export function buildSeededOrder(size) {
     }
     seeds = next;
   }
-  return seeds; // 1-based seed indices
+  return seeds;
 }
 
 function getRoundName(numMatchesInRound, roundIndex, totalRounds) {
@@ -28,45 +28,55 @@ function getRoundName(numMatchesInRound, roundIndex, totalRounds) {
 }
 
 /**
- * Built-in Tournament Presets
+ * Built-in Tournament Presets covering Current, All-Time, All-Stars/Decades, 2K Classics, and All-History Champions!
  */
 export function getTournamentPresets(allTeams) {
   const current = allTeams.filter((t) => t.eraType === 'current').sort((a, b) => b.overall - a.overall);
   const alltime = allTeams.filter((t) => t.eraType === 'alltime').sort((a, b) => b.overall - a.overall);
   const allstars = allTeams.filter((t) => t.eraType === 'allstar').sort((a, b) => b.overall - a.overall);
+  const classics = allTeams.filter((t) => t.isClassic).sort((a, b) => (b.overall - a.overall) || ((b.wins || 0) - (a.wins || 0)));
+  const champions = allTeams.filter((t) => t.isChampion).sort((a, b) => (b.overall - a.overall) || ((b.wins || 0) - (a.wins || 0)));
 
   return [
     {
       id: 'allstar-decades-8',
       name: 'All-Stars & Decades Clash (8 Teams)',
-      desc: 'East & West All-Stars battle the 60\'s, 70\'s, 80\'s, 90\'s, 00\'s & 10\'s All-Star squads!',
+      desc: "East & West All-Stars battle the 60's, 70's, 80's, 90's, 00's & 10's All-Star squads!",
       bracketSize: 8,
       defaultBestOf: 7,
       teams: allstars.slice(0, 8)
     },
     {
+      id: 'classic-2k-32',
+      name: 'NBA 2K27 Classic Teams Super-Bracket (32 Teams)',
+      desc: "Top 32 iconic NBA 2K27 Classic Teams ('95-'96 Bulls, '15-'16 Warriors, '85-'86 Celtics, '00-'01 Lakers & more).",
+      bracketSize: 32,
+      defaultBestOf: 7,
+      teams: classics.slice(0, 32)
+    },
+    {
+      id: 'nba-champions-64',
+      name: 'Tournament of Champions (64 NBA Title Winners)',
+      desc: '64 real NBA Finals Championship rosters from 1947 to 2025 battle for the GOAT Dynasty crown!',
+      bracketSize: 64,
+      defaultBestOf: 5,
+      teams: champions.slice(0, 64)
+    },
+    {
       id: 'current-playoffs-16',
       name: '2026-27 NBA Playoffs (16 Teams)',
-      desc: 'Top 16 Current NBA 2K27 rosters battle for the Larry O\'Brien Trophy.',
+      desc: "Top 16 Current NBA 2K27 rosters battle for the Larry O'Brien Trophy.",
       bracketSize: 16,
       defaultBestOf: 7,
       teams: current.slice(0, 16)
     },
     {
       id: 'alltime-legends-16',
-      name: 'All-Time Legends Championship (16 Teams)',
-      desc: 'Top 16 greatest franchise rosters in NBA 2K27 history.',
+      name: 'All-Time Franchises Championship (16 Teams)',
+      desc: 'Top 16 greatest all-time franchise rosters in NBA 2K27.',
       bracketSize: 16,
       defaultBestOf: 7,
       teams: alltime.slice(0, 16)
-    },
-    {
-      id: 'current-vs-alltime-32',
-      name: 'Current vs. All-Time Mega Clash (32 Teams)',
-      desc: 'Top 16 Current 2026-27 squads take on Top 16 All-Time Franchise dynasties.',
-      bracketSize: 32,
-      defaultBestOf: 5,
-      teams: [...alltime.slice(0, 16), ...current.slice(0, 16)].sort((a, b) => b.overall - a.overall)
     },
     {
       id: 'all-30-current',
@@ -83,21 +93,34 @@ export function getTournamentPresets(allTeams) {
       bracketSize: 32,
       defaultBestOf: 7,
       teams: alltime
-    },
-    {
-      id: 'ultimate-64',
-      name: 'Ultimate 64-Team 2K27 Universe Madness',
-      desc: '64 squads combining All-Time Franchises, Decade All-Stars, and Current 2K27 contenders!',
-      bracketSize: 64,
-      defaultBestOf: 1,
-      teams: [...allTeams].sort((a, b) => b.overall - a.overall).slice(0, 64)
     }
   ];
 }
 
 /**
+ * Build a historical single-season NBA Playoffs bracket for ANY year from 1947 to 2027!
+ */
+export function createHistoricalSeasonPlayoffs(allTeams, seasonYear, bestOf = 7) {
+  const yr = Number(seasonYear);
+  const seasonTeams = allTeams
+    .filter((t) => t.seasonYear === yr)
+    .sort((a, b) => ((b.wins || 0) - (a.wins || 0)) || (b.overall - a.overall));
+
+  // Modern seasons (16+ teams) -> 16-team playoff bracket; early NBA/BAA (8-15 teams) -> 8-team or 4-team bracket
+  const size = seasonTeams.length >= 16 ? 16 : seasonTeams.length >= 8 ? 8 : 4;
+  const span = `${yr - 1}-${String(yr).slice(-2)}`;
+
+  return createTournament({
+    name: `${span} NBA Season Playoffs Replay (${Math.min(size, seasonTeams.length)} Teams)`,
+    teams: seasonTeams.slice(0, size),
+    bracketSize: size,
+    bestOf,
+    reseed: false // Preserve real season W-L seeding!
+  });
+}
+
+/**
  * Create a full tournament state object
- * Supports 4, 8, 16, 32, or 64 bracket slots (automatically grants Round 1 byes if teams.length < bracketSize, e.g. 30 teams in 32 bracket!)
  */
 export function createTournament({ name, teams, bracketSize, bestOf = 7, reseed = true }) {
   const validSizes = [4, 8, 16, 32, 64];
@@ -118,7 +141,6 @@ export function createTournament({ name, teams, bracketSize, bestOf = 7, reseed 
   const totalRounds = Math.log2(finalSize);
   const rounds = [];
 
-  // Build Round 1
   const round1Matches = [];
   for (let i = 0; i < seedSlots.length; i += 2) {
     const sA = seedSlots[i];
@@ -152,7 +174,6 @@ export function createTournament({ name, teams, bracketSize, bestOf = 7, reseed 
     matches: round1Matches
   });
 
-  // Build subsequent rounds
   for (let r = 1; r < totalRounds; r++) {
     const prevMatches = rounds[r - 1].matches;
     const numMatches = prevMatches.length / 2;
@@ -193,7 +214,7 @@ export function createTournament({ name, teams, bracketSize, bestOf = 7, reseed 
     rounds,
     champion: null,
     mvp: null,
-    playerStats: {} // Cumulative tournament stats keyed by `${teamId}::${playerId}`
+    playerStats: {}
   };
 }
 
@@ -281,11 +302,8 @@ function propagateWinner(tournament, roundIndex, matchIndex, winnerEntry) {
   }
 }
 
-/**
- * Determine Home vs Away according to NBA 2-2-1-1-1 playoff format (higher seed has home-court advantage)
- */
 export function getNextSeriesGameTeams(match) {
-  const gameNum = match.games.length + 1; // 1-indexed
+  const gameNum = match.games.length + 1;
   const higherIsTop = match.top.seed <= match.bottom.seed;
   const higherEntry = higherIsTop ? match.top : match.bottom;
   const lowerEntry = higherIsTop ? match.bottom : match.top;
@@ -306,9 +324,6 @@ export function getNextSeriesGameTeams(match) {
   };
 }
 
-/**
- * Apply an externally simulated game result (e.g. from Live Watch mode!) to a tournament series matchup
- */
 export function applyGameResultToMatch(tournament, matchId, gameResult) {
   let targetMatch = null;
   for (const r of tournament.rounds) {
@@ -353,9 +368,6 @@ export function applyGameResultToMatch(tournament, matchId, gameResult) {
   return targetMatch;
 }
 
-/**
- * Simulate the next single game in a specific bracket series
- */
 export function simulateNextMatchGame(tournament, matchId) {
   let targetMatch = null;
   for (const r of tournament.rounds) {
@@ -375,9 +387,6 @@ export function simulateNextMatchGame(tournament, matchId) {
   return result;
 }
 
-/**
- * Simulate an entire series until one team clinches
- */
 export function simulateEntireSeries(tournament, matchId) {
   let lastResult = null;
   let safety = 0;
@@ -390,9 +399,6 @@ export function simulateEntireSeries(tournament, matchId) {
   return lastResult;
 }
 
-/**
- * Simulate the earliest incomplete round in the tournament
- */
 export function simulateCurrentRound(tournament) {
   for (const round of tournament.rounds) {
     const active = round.matches.filter((m) => !m.completed && m.top && m.bottom);
@@ -406,9 +412,6 @@ export function simulateCurrentRound(tournament) {
   return null;
 }
 
-/**
- * Simulate the entire remaining tournament to crown the NBA 2K27 Champion
- */
 export function simulateEntireTournament(tournament) {
   let safety = 0;
   while (!tournament.champion && safety < 10) {
