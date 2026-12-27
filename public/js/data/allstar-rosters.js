@@ -27,10 +27,10 @@ export const ALLSTAR_TEAMS = [
       p('Cade Cunningham', 'PG', 2, 95, '2-Way 3-Level Playmaker', [90, 92, 87, 88, 94, 84, 70, 78, 62, 58, 80, 85, 94, 22], '2027 ASG'),
       p('Kawhi Leonard', 'SF', 2, 93, '2-Way Mid-Range Claw', [90, 95, 86, 89, 80, 95, 82, 92, 68, 62, 80, 84, 95, 19], '2027 ASG'),
       p('Tyrese Maxey', 'PG', 0, 92, '2-Way 3-Level Speedster', [90, 87, 88, 88, 87, 78, 52, 78, 46, 44, 64, 96, 91, 16], '2027 ASG'),
-      p('Jaylen Brown', 'SG', 7, 91, '2-Way Inside-Out Scorer', [93, 86, 83, 76, 79, 89, 76, 80, 65, 58, 76, 94, 89, 15], '2027 ASG'),
-      p('Paolo Banchero', 'PF', 5, 91, '3-Level Point Forward', [91, 86, 80, 78, 86, 79, 78, 74, 66, 68, 84, 88, 90, 14], '2027 ASG'),
-      p('Joel Embiid', 'C', 21, 91, '2-Way Scoring Machine', [94, 92, 80, 88, 78, 66, 92, 68, 90, 80, 92, 76, 89, 13], '2027 ASG'),
-      p('Evan Mobley', 'C', 4, 90, '2-Way Versatile Big', [89, 79, 78, 77, 79, 86, 95, 78, 92, 82, 90, 88, 86, 12], '2027 ASG')
+      p('Scottie Barnes', 'PF', 4, 92, '2-Way All-Around Star', [92, 85, 80, 80, 88, 89, 86, 84, 80, 78, 86, 89, 89, 15], '2027 ASG'),
+      p('Jaylen Brown', 'SG', 7, 91, '2-Way Inside-Out Scorer', [93, 86, 83, 76, 79, 89, 76, 80, 65, 58, 76, 94, 89, 14], '2027 ASG'),
+      p('Anthony Davis', 'C', 3, 91, '2-Way Interior Dominance', [94, 84, 70, 81, 74, 80, 96, 78, 94, 86, 94, 85, 90, 13], '2027 ASG'),
+      p('Paolo Banchero', 'PF', 5, 91, '3-Level Point Forward', [91, 86, 80, 78, 86, 79, 78, 74, 66, 68, 84, 88, 90, 12], '2027 ASG')
     ]
   },
   {
@@ -58,8 +58,8 @@ export const ALLSTAR_TEAMS = [
       p('Kevin Durant', 'SF', 35, 93, 'Slim Reaper 3-Level Legend', [90, 98, 90, 90, 83, 80, 80, 74, 80, 54, 82, 83, 96, 18], '2027 ASG'),
       p('Cooper Flagg', 'PF', 32, 92, '2-Way Generational Phenom', [92, 86, 83, 83, 85, 93, 92, 86, 91, 76, 88, 93, 91, 16], '2027 ASG'),
       p('Devin Booker', 'SG', 1, 92, '3-Level Mid-Range Virtuoso', [88, 96, 87, 90, 88, 76, 56, 74, 46, 48, 68, 85, 93, 14], '2027 ASG'),
-      p('Anthony Davis', 'C', 3, 91, '2-Way Interior Dominance', [94, 82, 70, 80, 74, 80, 96, 78, 94, 86, 94, 85, 89, 13], '2027 ASG'),
-      p('Ja Morant', 'PG', 12, 91, 'Gravity-Defying Slasher', [96, 82, 77, 82, 92, 74, 54, 78, 52, 54, 68, 99, 92, 12], '2027 ASG'),
+      p('Alperen Sengun', 'C', 28, 90, 'Post-Playmaking All-Star Hub', [93, 82, 73, 77, 89, 68, 82, 74, 72, 86, 91, 80, 88, 13], '2027 ASG'),
+      p('Ja Morant', 'PG', 12, 90, 'Gravity-Defying Slasher', [95, 82, 77, 82, 92, 74, 54, 78, 52, 54, 68, 99, 92, 12], '2027 ASG'),
       p('Jalen Williams', 'SF', 8, 90, '2-Way 3-Level Co-Star', [90, 89, 85, 84, 85, 89, 78, 86, 66, 56, 76, 89, 89, 12], '2027 ASG')
     ]
   },

@@ -4,7 +4,7 @@ import { ALLTIME_ROSTERS } from './alltime-rosters.js';
 import { ALLSTAR_TEAMS } from './allstar-rosters.js';
 import { HISTORICAL_DATA } from './historical-seasons-data.js';
 
-const STORAGE_KEY = 'nba2k27_custom_rosters_v3';
+const STORAGE_KEY = 'nba2k27_custom_rosters_v4';
 
 function deriveArchetype(pos, r) {
   const shooter = r.three >= 84;
