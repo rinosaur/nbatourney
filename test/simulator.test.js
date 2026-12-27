@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDefaultTeams, filterTeamsCatalog } from '../public/js/data/rosters.js';
+import {
+  buildDefaultTeams,
+  filterTeamsCatalog,
+  getFranchiseGroups,
+  getRostersForFranchiseOrdered
+} from '../public/js/data/rosters.js';
 import { simulateFullGame, simulateMatchupLab } from '../public/js/engine/simulator.js';
 import {
   createTournament,
@@ -86,4 +91,32 @@ test('Tournament engine runs 32-Team 2K Classics bracket and single-season histo
   const playoffs1947 = createHistoricalSeasonPlayoffs(teams, 1947, 3);
   simulateEntireTournament(playoffs1947);
   assert.ok(playoffs1947.champion);
+});
+
+test('Team chooser organizes all 30 franchises A-Z and orders every franchise season chronologically', () => {
+  const teams = buildDefaultTeams();
+  const groups = getFranchiseGroups();
+  assert.equal(groups.franchises.length, 30);
+
+  for (const f of groups.franchises) {
+    const asc = getRostersForFranchiseOrdered(teams, f.code, { sortOrder: 'asc' });
+    assert.ok(asc.alltimeTeam, `Missing All-Time team for ${f.code}`);
+    assert.ok(asc.currentTeam, `Missing Current team for ${f.code}`);
+    assert.ok(asc.seasons.length >= 20, `Expected full season history for ${f.code}`);
+
+    for (let i = 1; i < asc.seasons.length; i++) {
+      assert.ok(
+        asc.seasons[i].seasonYear >= asc.seasons[i - 1].seasonYear,
+        `Out-of-order ascending years for ${f.code}: ${asc.seasons[i - 1].seasonYear} then ${asc.seasons[i].seasonYear}`
+      );
+    }
+
+    const desc = getRostersForFranchiseOrdered(teams, f.code, { sortOrder: 'desc' });
+    for (let i = 1; i < desc.seasons.length; i++) {
+      assert.ok(
+        desc.seasons[i].seasonYear <= desc.seasons[i - 1].seasonYear,
+        `Out-of-order descending years for ${f.code}: ${desc.seasons[i - 1].seasonYear} then ${desc.seasons[i].seasonYear}`
+      );
+    }
+  }
 });

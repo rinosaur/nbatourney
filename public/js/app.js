@@ -5,9 +5,10 @@ import {
   computeTeamRatings,
   get2KTier,
   filterTeamsCatalog,
-  getAllSeasonYears
+  getAllSeasonYears,
+  getFranchiseGroups,
+  getRostersForFranchiseOrdered
 } from './data/rosters.js';
-import { FRANCHISES } from './data/teams-meta.js';
 import {
   createGameSession,
   simulateFullGame,
@@ -37,20 +38,22 @@ const DREAM_MATCHUPS = [
 ];
 
 const SEASON_YEARS = getAllSeasonYears();
+const FRANCHISE_GROUPS = getFranchiseGroups();
 
 const state = {
   teams: loadTeams(),
   activeTab: 'game',
+  yearSortOrder: 'asc', // 'asc' = 1946-47 -> 2026-27 in order | 'desc' = 2026-27 -> 1946-47
 
-  // Single Game tab state
-  awayFilter: 'classic',
-  awayYear: 'all',
-  awayFranchise: 'all',
-  homeFilter: 'classic',
-  homeYear: 'all',
-  homeFranchise: 'all',
+  // Single Game tab state (Step 1: Franchise -> Step 2: Year/Roster in order)
+  awayFranchise: 'CHI',
+  awayFilterMode: 'all', // 'all' | 'classic' | 'champ'
   awayTeamId: 'hist-1996-chi',
+
+  homeFranchise: 'GSW',
+  homeFilterMode: 'all',
   homeTeamId: 'hist-2016-gsw',
+
   neutralSite: false,
   liveSession: null,
   gameSnapshot: null,
@@ -68,29 +71,25 @@ const state = {
   customSize: 16,
   customBestOf: 7,
   customReseed: true,
-  customTeamFilter: 'classic',
-  customYear: 'all',
-  customFranchise: 'all',
+  customFranchise: 'CHI',
+  customFilterMode: 'all',
   customSearch: '',
   customSelectedIds: new Set(['as-east', 'as-west', 'as-60s', 'as-70s', 'as-80s', 'as-90s', 'as-00s', 'as-10s']),
   tournamentBestOf: 7,
   tournament: null,
 
-  // Matchup Lab state
-  labAwayFilter: 'all',
-  labAwayYear: 'all',
-  labHomeFilter: 'all',
-  labHomeYear: 'all',
+  // Matchup Lab state (Step 1: Franchise -> Step 2: Year/Roster in order)
+  labAwayFranchise: 'CHI',
+  labHomeFranchise: 'GSW',
   labAwayId: 'hist-1996-chi',
   labHomeId: 'hist-2016-gsw',
   labGames: 100,
   labNeutral: true,
   labResult: null,
 
-  // Rosters tab state
-  rosterEraFilter: 'classic',
-  rosterYear: 'all',
-  rosterFranchise: 'all',
+  // Rosters tab state (Step 1: Franchise -> Step 2: Year/Roster list in order)
+  rosterFranchise: 'CHI',
+  rosterFilterMode: 'all',
   rosterSearch: '',
   selectedRosterTeamId: 'hist-1996-chi'
 };
@@ -107,6 +106,12 @@ function getTeam(id) {
   return state.teams.find((t) => t.id === id) || state.teams[0];
 }
 
+function getFranchiseCodeForTeam(team) {
+  if (!team) return 'CHI';
+  if (team.eraType === 'allstar') return 'ALLSTAR';
+  return team.lineageCode || team.code || 'CHI';
+}
+
 function renderOvrBadge(ovr) {
   const tier = get2KTier(Number(ovr));
   return `<span class="ovr-badge ${tier.cls}" title="${tier.label}">${ovr}</span>`;
@@ -120,17 +125,104 @@ function renderEraPill(team) {
   return `<span class="era-pill current">Current '27</span>`;
 }
 
-function renderYearOptions(selectedVal) {
-  return `<option value="all" ${selectedVal === 'all' ? 'selected' : ''}>All Years (1947–2027)</option>` +
-    SEASON_YEARS.map((y) => `<option value="${y.year}" ${String(selectedVal) === String(y.year) ? 'selected' : ''}>${y.label} NBA Season</option>`).join('');
+/**
+ * Render Step-1 Franchise Dropdown (<optgroup> for 30 NBA Franchises A-Z + Special Groups)
+ */
+function renderFranchiseSelectOptions(selectedCode) {
+  const nbaOpts = FRANCHISE_GROUPS.franchises.map((f) => {
+    const extra = f.subLabel.startsWith('incl.') ? ` (${f.subLabel})` : '';
+    return `<option value="${f.code}" ${selectedCode === f.code ? 'selected' : ''}>${esc(f.label)}${esc(extra)}</option>`;
+  }).join('');
+
+  const specialOpts = FRANCHISE_GROUPS.special.map((s) =>
+    `<option value="${s.code}" ${selectedCode === s.code ? 'selected' : ''}>${esc(s.label)}</option>`
+  ).join('');
+
+  return `
+    <optgroup label="30 NBA Franchises (A–Z)">
+      ${nbaOpts}
+    </optgroup>
+    <optgroup label="All-Stars &amp; Vintage Leagues">
+      ${specialOpts}
+    </optgroup>
+  `;
 }
 
-function renderFranchiseOptions(selectedVal) {
-  return `<option value="all" ${selectedVal === 'all' ? 'selected' : ''}>All Franchises (30 + Vintage)</option>` +
-    FRANCHISES.slice().sort((a, b) => a.city.localeCompare(b.city)).map((f) =>
-      `<option value="${f.code}" ${selectedVal === f.code ? 'selected' : ''}>${esc(f.city)} ${esc(f.name)} Lineage</option>`
-    ).join('') +
-    `<option value="DEF" ${selectedVal === 'DEF' ? 'selected' : ''}>Vintage Defunct BAA/NBA Teams</option>`;
+/**
+ * Format a single roster row label inside Step-2 Year Dropdown so years read cleanly in order!
+ */
+function formatOrderedRosterOptionLabel(t) {
+  if (t.eraType === 'alltime') {
+    return `★ All-Time — ${t.fullName} [${t.overall} OVR]`;
+  }
+  if (t.eraType === 'current') {
+    return `2026-27 (Current) — ${t.fullName} [${t.overall} OVR]`;
+  }
+  if (t.eraType === 'allstar') {
+    return `${t.fullName} [${t.overall} OVR]`;
+  }
+  const rec = t.record ? ` (${t.record})` : '';
+  const tags = `${t.isChampion ? ' 🏆 Champ' : ''}${t.isClassic ? ' ★ 2K Classic' : ''}`;
+  // Year FIRST so scanning down the list shows 1946-47, 1947-48, 1948-49 ... 2026-27 in crystal-clear alignment!
+  return `${t.seasonLabel} — ${t.name}${rec}${tags} [${t.overall} OVR]`;
+}
+
+/**
+ * Build Step-2 Year/Roster <optgroup> HTML for a given franchise in chronological order
+ */
+function buildOrderedYearSelectHtml(franchiseCode, selectedTeamId, filterMode = 'all') {
+  const { alltimeTeam, currentTeam, seasons } = getRostersForFranchiseOrdered(state.teams, franchiseCode, {
+    sortOrder: state.yearSortOrder,
+    filterMode
+  });
+
+  if (franchiseCode === 'ALLSTAR') {
+    const allIds = seasons.map((t) => t.id);
+    const validId = allIds.includes(selectedTeamId) ? selectedTeamId : (seasons[0]?.id || selectedTeamId);
+    const opts = seasons.map((t) =>
+      `<option value="${t.id}" ${t.id === validId ? 'selected' : ''}>${esc(formatOrderedRosterOptionLabel(t))}</option>`
+    ).join('');
+    return { validId, html: opts, count: seasons.length };
+  }
+
+  // Ensure selectedTeamId belongs to this franchise's available options; if not, pick best default (Current or All-Time or first season)
+  const validPool = [];
+  if (alltimeTeam && filterMode !== 'champ') validPool.push(alltimeTeam);
+  if (currentTeam && filterMode === 'all') validPool.push(currentTeam);
+  for (const s of seasons) {
+    if (!validPool.some((x) => x.id === s.id)) validPool.push(s);
+  }
+
+  let validId = selectedTeamId;
+  if (!validPool.some((t) => t.id === validId)) {
+    // Default to Current '27 or highest classic/season in that franchise
+    validId = (filterMode === 'all' && currentTeam?.id) || seasons[seasons.length - 1]?.id || alltimeTeam?.id || state.teams[0].id;
+  }
+
+  let featuredHtml = '';
+  if (filterMode !== 'champ' && (alltimeTeam || currentTeam)) {
+    const featItems = [];
+    if (currentTeam) {
+      featItems.push(`<option value="${currentTeam.id}" ${currentTeam.id === validId ? 'selected' : ''}>● 2026-27 Current — ${esc(currentTeam.fullName)} [${currentTeam.overall} OVR]</option>`);
+    }
+    if (alltimeTeam) {
+      featItems.push(`<option value="${alltimeTeam.id}" ${alltimeTeam.id === validId ? 'selected' : ''}>★ All-Time Legends — ${esc(alltimeTeam.fullName)} [${alltimeTeam.overall} OVR]</option>`);
+    }
+    featuredHtml = `<optgroup label="Featured Franchise Rosters">${featItems.join('')}</optgroup>`;
+  }
+
+  const dirLabel = state.yearSortOrder === 'asc' ? 'Oldest → Newest' : 'Newest → Oldest';
+  const seasonOpts = seasons.map((t) =>
+    `<option value="${t.id}" ${t.id === validId ? 'selected' : ''}>${esc(formatOrderedRosterOptionLabel(t))}</option>`
+  ).join('');
+
+  const seasonsGroupHtml = `<optgroup label="Season-by-Season History (${seasons.length} Years • ${dirLabel})">${seasonOpts}</optgroup>`;
+
+  return {
+    validId,
+    html: featuredHtml + seasonsGroupHtml,
+    count: seasons.length + (alltimeTeam && filterMode !== 'champ' ? 1 : 0)
+  };
 }
 
 function stopLiveTimer() {
@@ -177,18 +269,15 @@ function renderFullCourtShotChartSvg(shots, awayTeam, homeTeam) {
       <rect x="0" y="0" width="1000" height="500" rx="14" fill="url(#woodGrad)" />
       <rect x="18" y="16" width="964" height="468" fill="none" stroke="rgba(15,23,42,0.42)" stroke-width="2.5" />
 
-      <!-- Center court -->
       <line x1="500" y1="16" x2="500" y2="484" stroke="rgba(15,23,42,0.38)" stroke-width="2" />
       <circle cx="500" cy="250" r="62" fill="rgba(225,29,72,0.08)" stroke="rgba(15,23,42,0.42)" stroke-width="2" />
       <text x="500" y="256" text-anchor="middle" fill="rgba(15,23,42,0.55)" font-family="Chakra Petch, sans-serif" font-weight="700" font-size="22">2K27</text>
 
-      <!-- Left Half (Away Target Basket) -->
       <rect x="18" y="170" width="190" height="160" fill="rgba(255,255,255,0.28)" stroke="rgba(15,23,42,0.38)" stroke-width="2" />
       <circle cx="208" cy="250" r="60" fill="none" stroke="rgba(15,23,42,0.35)" stroke-width="2" />
       <path d="M 18 52 L 140 52 A 230 230 0 0 1 140 448 L 18 448" fill="none" stroke="rgba(15,23,42,0.44)" stroke-width="2.2" />
       <circle cx="62" cy="250" r="9" fill="none" stroke="#e11d48" stroke-width="3" />
 
-      <!-- Right Half (Home Target Basket) -->
       <rect x="792" y="170" width="190" height="160" fill="rgba(255,255,255,0.28)" stroke="rgba(15,23,42,0.38)" stroke-width="2" />
       <circle cx="792" cy="250" r="60" fill="none" stroke="rgba(15,23,42,0.35)" stroke-width="2" />
       <path d="M 982 52 L 860 52 A 230 230 0 0 0 860 448 L 982 448" fill="none" stroke="rgba(15,23,42,0.44)" stroke-width="2.2" />
@@ -285,42 +374,19 @@ function renderBoxScoreCard(sideData) {
 }
 
 /* ============================================================================
-   TAB 1: PLAY NOW (ALL 1,792 ROSTERS ACROSS 1947-2027)
+   TAB 1: PLAY NOW (STEP 1: SELECT TEAM -> STEP 2: SELECT YEAR IN ORDER)
    ============================================================================ */
 function renderTeamPickerCard(side) {
   const isAway = side === 'away';
-  const filter = isAway ? state.awayFilter : state.homeFilter;
-  const yearVal = isAway ? state.awayYear : state.homeYear;
-  const franVal = isAway ? state.awayFranchise : state.homeFranchise;
-  const selectedId = isAway ? state.awayTeamId : state.homeTeamId;
+  const franchiseCode = isAway ? state.awayFranchise : state.homeFranchise;
+  const filterMode = isAway ? state.awayFilterMode : state.homeFilterMode;
+  const rawTeamId = isAway ? state.awayTeamId : state.homeTeamId;
 
-  const showSubfilters = ['all', 'classic', 'yearly'].includes(filter);
-  let pool = filterTeamsCatalog(state.teams, {
-    era: filter,
-    seasonYear: showSubfilters ? yearVal : 'all',
-    franchise: showSubfilters ? franVal : 'all'
-  });
+  const built = buildOrderedYearSelectHtml(franchiseCode, rawTeamId, filterMode);
+  if (isAway) state.awayTeamId = built.validId;
+  else state.homeTeamId = built.validId;
 
-  if (pool.length === 0) {
-    pool = filterTeamsCatalog(state.teams, { era: filter });
-  }
-
-  let team = getTeam(selectedId);
-  if (!pool.some((t) => t.id === team.id)) {
-    pool.sort((a, b) => b.overall - a.overall);
-    team = pool[0] || team;
-    if (isAway) state.awayTeamId = team.id;
-    else state.homeTeamId = team.id;
-  }
-
-  const options = pool
-    .slice()
-    .sort((a, b) => (b.overall - a.overall) || ((b.seasonYear || 0) - (a.seasonYear || 0)) || a.fullName.localeCompare(b.fullName))
-    .map((t) => {
-      const rec = t.record ? ` (${t.record}${t.isChampion ? ' 🏆' : ''})` : '';
-      return `<option value="${t.id}" ${t.id === team.id ? 'selected' : ''}>[${t.overall} OVR] ${esc(t.fullName)}${rec}</option>`;
-    })
-    .join('');
+  const team = getTeam(built.validId);
 
   const starters = team.players.slice(0, 5).map((pl) => `
     <div class="starter-row">
@@ -340,31 +406,37 @@ function renderTeamPickerCard(side) {
   return `
     <div class="team-picker-card" style="border-top: 3px solid ${team.color};">
       <div class="team-picker-header">
-        <span class="side-tag">${isAway ? 'Away Team' : 'Home Team'} (${pool.length})</span>
-        <div class="filter-pills" data-side="${side}">
-          <button class="filter-pill ${filter === 'current' ? 'active' : ''}" data-era="current">Current '27</button>
-          <button class="filter-pill ${filter === 'classic' ? 'active' : ''}" data-era="classic">2K Classics (138)</button>
-          <button class="filter-pill ${filter === 'yearly' ? 'active' : ''}" data-era="yearly">Every Year '47–'27</button>
-          <button class="filter-pill ${filter === 'alltime' ? 'active' : ''}" data-era="alltime">All-Time</button>
-          <button class="filter-pill ${filter === 'allstar' ? 'active' : ''}" data-era="allstar">All-Stars</button>
-          <button class="filter-pill ${filter === 'all' ? 'active' : ''}" data-era="all">All (1,792)</button>
-        </div>
+        <span class="side-tag">${isAway ? 'Away Team' : 'Home Team'}</span>
+        ${franchiseCode !== 'ALLSTAR' ? `
+          <div class="filter-pills" data-side-mode="${side}">
+            <button class="filter-pill ${filterMode === 'all' ? 'active' : ''}" data-fmode="all">All Years</button>
+            <button class="filter-pill ${filterMode === 'classic' ? 'active' : ''}" data-fmode="classic">2K Classics</button>
+            <button class="filter-pill ${filterMode === 'champ' ? 'active' : ''}" data-fmode="champ">🏆 Champs</button>
+          </div>
+        ` : ''}
       </div>
 
-      ${showSubfilters ? `
-        <div class="subfilter-row">
-          <select class="subfilter-select" id="${side}YearSelect" title="Filter by NBA Season (1946-47 to 2026-27)">
-            ${renderYearOptions(yearVal)}
-          </select>
-          <select class="subfilter-select" id="${side}FranchiseSelect" title="Filter by Franchise History">
-            ${renderFranchiseOptions(franVal)}
-          </select>
+      <div class="picker-step-box">
+        <div class="picker-step-label">
+          <span>1. Select Team / Franchise</span>
+          <span style="color:var(--accent);">30 Franchises + All-Stars</span>
         </div>
-      ` : ''}
+        <select class="team-select" id="${side}FranchiseSelect">
+          ${renderFranchiseSelectOptions(franchiseCode)}
+        </select>
+      </div>
 
-      <select class="team-select" id="${side}TeamSelect">
-        ${options}
-      </select>
+      <div class="picker-step-box">
+        <div class="picker-step-label">
+          <span>2. Select Year / Roster (${built.count})</span>
+          <button class="filter-pill toggle-year-order-btn" title="Flip chronological year direction">
+            ⇅ ${state.yearSortOrder === 'asc' ? '1947 → 2027' : '2027 → 1947'}
+          </button>
+        </div>
+        <select class="team-select" id="${side}TeamSelect">
+          ${built.html}
+        </select>
+      </div>
 
       <div class="team-banner" style="background: linear-gradient(135deg, ${team.color}1f, #f8fafc);">
         <div class="team-crest" style="background:${team.color};">${esc(team.code)}</div>
@@ -399,7 +471,7 @@ function renderGameOutcomeSection() {
       <div class="card" style="text-align:center;padding:38px 20px;">
         <h3 style="font-family:var(--font-display);font-size:1.35rem;margin-bottom:8px;">Ready for Tip-Off</h3>
         <p style="color:var(--text-2);max-width:660px;margin:0 auto;">
-          Pick any two rosters across all 81 years of NBA history (1946–47 to 2026–27), 138 Official 2K Classic Teams, 30 All-Time Franchises, or East/West &amp; Decade All-Stars!
+          Select any Team above and pick any Year from 1946–47 to 2026–27 (or All-Time / All-Stars) to simulate a full 48-minute NBA game!
         </p>
       </div>
     `;
@@ -733,14 +805,14 @@ function bindGameTabEvents() {
     chip.addEventListener('click', () => {
       stopLiveTimer();
       state.activeTournamentHook = null;
-      state.awayFilter = 'all';
-      state.awayYear = 'all';
-      state.awayFranchise = 'all';
-      state.homeFilter = 'all';
-      state.homeYear = 'all';
-      state.homeFranchise = 'all';
-      state.awayTeamId = chip.dataset.away;
-      state.homeTeamId = chip.dataset.home;
+      const aTeam = getTeam(chip.dataset.away);
+      const hTeam = getTeam(chip.dataset.home);
+      state.awayFranchise = getFranchiseCodeForTeam(aTeam);
+      state.homeFranchise = getFranchiseCodeForTeam(hTeam);
+      state.awayFilterMode = 'all';
+      state.homeFilterMode = 'all';
+      state.awayTeamId = aTeam.id;
+      state.homeTeamId = hTeam.id;
       renderGameTab();
     });
   });
@@ -748,53 +820,44 @@ function bindGameTabEvents() {
   document.getElementById('randomMatchupChip')?.addEventListener('click', () => {
     stopLiveTimer();
     state.activeTournamentHook = null;
-    state.awayFilter = 'all';
-    state.awayYear = 'all';
-    state.awayFranchise = 'all';
-    state.homeFilter = 'all';
-    state.homeYear = 'all';
-    state.homeFranchise = 'all';
     const a = state.teams[Math.floor(Math.random() * state.teams.length)];
     let b = state.teams[Math.floor(Math.random() * state.teams.length)];
     if (b.id === a.id) b = state.teams[(state.teams.indexOf(a) + 17) % state.teams.length];
+    state.awayFranchise = getFranchiseCodeForTeam(a);
+    state.homeFranchise = getFranchiseCodeForTeam(b);
+    state.awayFilterMode = 'all';
+    state.homeFilterMode = 'all';
     state.awayTeamId = a.id;
     state.homeTeamId = b.id;
     renderGameTab();
   });
 
-  document.querySelectorAll('.filter-pills[data-side]').forEach((grp) => {
-    const side = grp.dataset.side;
-    grp.querySelectorAll('.filter-pill').forEach((btn) => {
+  document.querySelectorAll('[data-side-mode]').forEach((grp) => {
+    const side = grp.dataset.sideMode;
+    grp.querySelectorAll('[data-fmode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const era = btn.dataset.era;
-        if (side === 'away') {
-          state.awayFilter = era;
-          state.awayYear = 'all';
-          state.awayFranchise = 'all';
-        } else {
-          state.homeFilter = era;
-          state.homeYear = 'all';
-          state.homeFranchise = 'all';
-        }
+        if (side === 'away') state.awayFilterMode = btn.dataset.fmode;
+        else state.homeFilterMode = btn.dataset.fmode;
         renderGameTab();
       });
     });
   });
 
-  document.getElementById('awayYearSelect')?.addEventListener('change', (e) => {
-    state.awayYear = e.target.value;
-    renderGameTab();
+  document.querySelectorAll('.toggle-year-order-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.yearSortOrder = state.yearSortOrder === 'asc' ? 'desc' : 'asc';
+      renderGameTab();
+    });
   });
+
   document.getElementById('awayFranchiseSelect')?.addEventListener('change', (e) => {
     state.awayFranchise = e.target.value;
-    renderGameTab();
-  });
-  document.getElementById('homeYearSelect')?.addEventListener('change', (e) => {
-    state.homeYear = e.target.value;
+    state.awayFilterMode = 'all';
     renderGameTab();
   });
   document.getElementById('homeFranchiseSelect')?.addEventListener('change', (e) => {
     state.homeFranchise = e.target.value;
+    state.homeFilterMode = 'all';
     renderGameTab();
   });
 
@@ -809,9 +872,8 @@ function bindGameTabEvents() {
 
   document.getElementById('swapTeamsBtn')?.addEventListener('click', () => {
     [state.awayTeamId, state.homeTeamId] = [state.homeTeamId, state.awayTeamId];
-    [state.awayFilter, state.homeFilter] = [state.homeFilter, state.awayFilter];
-    [state.awayYear, state.homeYear] = [state.homeYear, state.awayYear];
     [state.awayFranchise, state.homeFranchise] = [state.homeFranchise, state.awayFranchise];
+    [state.awayFilterMode, state.homeFilterMode] = [state.homeFilterMode, state.awayFilterMode];
     renderGameTab();
   });
 
@@ -820,10 +882,8 @@ function bindGameTabEvents() {
   });
 
   document.getElementById('sendToLabBtn')?.addEventListener('click', () => {
-    state.labAwayFilter = 'all';
-    state.labHomeFilter = 'all';
-    state.labAwayYear = 'all';
-    state.labHomeYear = 'all';
+    state.labAwayFranchise = state.awayFranchise;
+    state.labHomeFranchise = state.homeFranchise;
     state.labAwayId = state.awayTeamId;
     state.labHomeId = state.homeTeamId;
     state.labResult = simulateMatchupLab(getTeam(state.labAwayId), getTeam(state.labHomeId), state.labGames, state.labNeutral);
@@ -858,7 +918,7 @@ function bindGameTabEvents() {
 }
 
 /* ============================================================================
-   TAB 2: INTERACTIVE TOURNAMENT BRACKET MODE (WITH ANY-YEAR PLAYOFF REPLAY)
+   TAB 2: INTERACTIVE TOURNAMENT BRACKET MODE (ORGANIZED TEAM -> YEAR PICKER)
    ============================================================================ */
 function ensureDefaultTournament() {
   if (state.tournament) return;
@@ -944,30 +1004,50 @@ function renderTournamentTab() {
     </div>
   `).join('');
 
-  // Replay ANY NBA Season Playoffs (1946-47 through 2026-27) bar!
   const replayYearOpts = SEASON_YEARS.map((y) =>
     `<option value="${y.year}" ${state.replaySeasonYear === y.year ? 'selected' : ''}>${y.label} NBA Season</option>`
   ).join('');
 
   const customBuilderHtml = state.customMode ? (() => {
-    const filtered = filterTeamsCatalog(state.teams, {
-      era: state.customTeamFilter,
-      seasonYear: state.customYear,
-      franchise: state.customFranchise,
-      query: state.customSearch
-    })
-      .sort((a, b) => b.overall - a.overall)
-      .slice(0, 240);
+    const ordered = getRostersForFranchiseOrdered(state.teams, state.customFranchise, {
+      sortOrder: state.yearSortOrder,
+      filterMode: state.customFilterMode
+    });
+    let list = [];
+    if (ordered.alltimeTeam && state.customFilterMode !== 'champ') list.push(ordered.alltimeTeam);
+    for (const s of ordered.seasons) {
+      if (!list.some((x) => x.id === s.id)) list.push(s);
+    }
+    if (state.customSearch.trim()) {
+      const q = state.customSearch.trim().toLowerCase();
+      list = list.filter((t) =>
+        t.fullName.toLowerCase().includes(q) ||
+        (t.seasonLabel && t.seasonLabel.includes(q)) ||
+        t.players.some((p) => p.name.toLowerCase().includes(q))
+      );
+    }
 
-    const items = filtered.map((t) => {
+    const items = list.map((t) => {
       const checked = state.customSelectedIds.has(t.id);
+      const label = t.eraType === 'alltime'
+        ? `★ All-Time ${t.name}`
+        : t.eraType === 'current'
+          ? `2026-27 ${t.name} (Current)`
+          : t.eraType === 'allstar'
+            ? t.fullName
+            : `${t.seasonLabel} ${t.name}${t.isChampion ? ' 🏆' : ''}${t.isClassic ? ' ★' : ''}`;
       return `
         <div class="team-check-item ${checked ? 'checked' : ''}" data-toggle-team="${t.id}">
           <span class="color-dot" style="background:${t.color};"></span>
-          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(t.fullName)}">${esc(t.displayName)}</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(t.fullName)}">${esc(label)}</span>
           <span style="font-size:0.7rem;color:var(--text-2);">${t.overall}</span>
         </div>
       `;
+    }).join('');
+
+    const selectedPills = [...state.customSelectedIds].map((id) => {
+      const t = getTeam(id);
+      return `<span class="chip active" data-toggle-team="${t.id}" title="Click to remove">${esc(t.displayName)} ✕</span>`;
     }).join('');
 
     return `
@@ -975,8 +1055,8 @@ function renderTournamentTab() {
         <div class="section-title">
           <span>🛠 Custom Tournament Builder (${state.customSelectedIds.size} / ${state.customSize} Teams Selected)</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-sm" id="customAutoFillBtn">✨ Auto-Fill from Filter</button>
-            <button class="btn btn-sm" id="customRandomFillBtn">🎲 Random Fill</button>
+            <button class="btn btn-sm" id="customAutoFillClassicsBtn">✨ Fill w/ Top 2K Classics</button>
+            <button class="btn btn-sm" id="customAutoFillCurrentBtn">🏀 Fill w/ Current '27</button>
             <button class="btn btn-sm" id="customClearBtn">Clear</button>
           </div>
         </div>
@@ -999,23 +1079,24 @@ function renderTournamentTab() {
             <input type="checkbox" id="customReseedCheck" ${state.customReseed ? 'checked' : ''} />
             <span>Seed by 2K27 OVR</span>
           </label>
-          <div class="filter-pills" id="customEraPills">
-            <button class="filter-pill ${state.customTeamFilter === 'classic' ? 'active' : ''}" data-cera="classic">2K Classics (138)</button>
-            <button class="filter-pill ${state.customTeamFilter === 'yearly' ? 'active' : ''}" data-cera="yearly">Every Year '47–'27</button>
-            <button class="filter-pill ${state.customTeamFilter === 'current' ? 'active' : ''}" data-cera="current">Current '27</button>
-            <button class="filter-pill ${state.customTeamFilter === 'alltime' ? 'active' : ''}" data-cera="alltime">All-Time</button>
-            <button class="filter-pill ${state.customTeamFilter === 'allstar' ? 'active' : ''}" data-cera="allstar">All-Stars</button>
-            <button class="filter-pill ${state.customTeamFilter === 'all' ? 'active' : ''}" data-cera="all">All (1,792)</button>
-          </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px;">
-          <select id="customYearSelect" class="subfilter-select">${renderYearOptions(state.customYear)}</select>
-          <select id="customFranchiseSelect" class="subfilter-select">${renderFranchiseOptions(state.customFranchise)}</select>
-          <input type="search" id="customSearchInput" class="subfilter-select" placeholder="Filter teams (e.g. 1996, Bulls, Sonics)..." value="${esc(state.customSearch)}" />
+        <div style="display:grid;grid-template-columns:1.2fr auto auto 1fr;gap:8px;align-items:center;margin-bottom:8px;">
+          <select id="customFranchiseSelect" class="subfilter-select" style="padding:8px 10px;">
+            ${renderFranchiseSelectOptions(state.customFranchise)}
+          </select>
+          <div class="filter-pills" id="customModePills">
+            <button class="filter-pill ${state.customFilterMode === 'all' ? 'active' : ''}" data-cmode="all">All Years</button>
+            <button class="filter-pill ${state.customFilterMode === 'classic' ? 'active' : ''}" data-cmode="classic">2K Classics</button>
+            <button class="filter-pill ${state.customFilterMode === 'champ' ? 'active' : ''}" data-cmode="champ">🏆 Champs</button>
+          </div>
+          <button class="filter-pill" id="customFlipOrderBtn">⇅ ${state.yearSortOrder === 'asc' ? '1947 → 2027' : '2027 → 1947'}</button>
+          <input type="search" id="customSearchInput" class="subfilter-select" placeholder="Filter year or player..." value="${esc(state.customSearch)}" />
         </div>
 
         <div class="custom-team-picker-grid">${items}</div>
+
+        ${selectedPills ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${selectedPills}</div>` : ''}
 
         <button class="btn btn-primary" id="launchCustomTournBtn" ${state.customSelectedIds.size < 3 ? 'disabled' : ''}>
           🏆 Create &amp; Launch Custom Bracket (${state.customSelectedIds.size} Teams)
@@ -1106,7 +1187,7 @@ function renderTournamentTab() {
             <span style="font-size:0.72rem;color:var(--text-2);">4 to 64 Teams</span>
           </div>
           <h4>🛠 Build Your Own Custom Bracket</h4>
-          <p style="margin-top:4px;">Mix any of the 1,792 rosters from 1946–47 to 2026–27, 2K Classics, All-Time &amp; All-Stars!</p>
+          <p style="margin-top:4px;">Select any Franchise and pick rosters by Year in order (1946–47 to 2026–27)!</p>
         </div>
       </div>
     </div>
@@ -1269,18 +1350,18 @@ function bindTournamentEvents() {
   document.getElementById('customReseedCheck')?.addEventListener('change', (e) => {
     state.customReseed = e.target.checked;
   });
-  document.querySelectorAll('#customEraPills [data-cera]').forEach((btn) => {
+  document.getElementById('customFranchiseSelect')?.addEventListener('change', (e) => {
+    state.customFranchise = e.target.value;
+    renderTournamentTab();
+  });
+  document.querySelectorAll('#customModePills [data-cmode]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.customTeamFilter = btn.dataset.cera;
+      state.customFilterMode = btn.dataset.cmode;
       renderTournamentTab();
     });
   });
-  document.getElementById('customYearSelect')?.addEventListener('change', (e) => {
-    state.customYear = e.target.value;
-    renderTournamentTab();
-  });
-  document.getElementById('customFranchiseSelect')?.addEventListener('change', (e) => {
-    state.customFranchise = e.target.value;
+  document.getElementById('customFlipOrderBtn')?.addEventListener('click', () => {
+    state.yearSortOrder = state.yearSortOrder === 'asc' ? 'desc' : 'asc';
     renderTournamentTab();
   });
   document.getElementById('customSearchInput')?.addEventListener('input', (e) => {
@@ -1302,28 +1383,20 @@ function bindTournamentEvents() {
       renderTournamentTab();
     });
   });
-  document.getElementById('customAutoFillBtn')?.addEventListener('click', () => {
-    const pool = filterTeamsCatalog(state.teams, {
-      era: state.customTeamFilter,
-      seasonYear: state.customYear,
-      franchise: state.customFranchise,
-      query: state.customSearch
-    }).sort((a, b) => b.overall - a.overall);
+  document.getElementById('customAutoFillClassicsBtn')?.addEventListener('click', () => {
+    const pool = state.teams.filter((t) => t.isClassic).sort((a, b) => b.overall - a.overall);
     for (const t of pool) {
       if (state.customSelectedIds.size >= state.customSize) break;
       state.customSelectedIds.add(t.id);
     }
     renderTournamentTab();
   });
-  document.getElementById('customRandomFillBtn')?.addEventListener('click', () => {
-    const pool = filterTeamsCatalog(state.teams, {
-      era: state.customTeamFilter,
-      seasonYear: state.customYear,
-      franchise: state.customFranchise,
-      query: state.customSearch
-    }).sort(() => Math.random() - 0.5);
-    state.customSelectedIds.clear();
-    for (const t of pool.slice(0, state.customSize)) state.customSelectedIds.add(t.id);
+  document.getElementById('customAutoFillCurrentBtn')?.addEventListener('click', () => {
+    const pool = state.teams.filter((t) => t.eraType === 'current').sort((a, b) => b.overall - a.overall);
+    for (const t of pool) {
+      if (state.customSelectedIds.size >= state.customSize) break;
+      state.customSelectedIds.add(t.id);
+    }
     renderTournamentTab();
   });
   document.getElementById('customClearBtn')?.addEventListener('click', () => {
@@ -1409,8 +1482,10 @@ function bindTournamentEvents() {
       const { awayEntry, homeEntry } = getNextSeriesGameTeams(match);
 
       stopLiveTimer();
-      state.awayFilter = 'all';
-      state.homeFilter = 'all';
+      state.awayFranchise = getFranchiseCodeForTeam(awayEntry.team);
+      state.homeFranchise = getFranchiseCodeForTeam(homeEntry.team);
+      state.awayFilterMode = 'all';
+      state.homeFilterMode = 'all';
       state.awayTeamId = awayEntry.team.id;
       state.homeTeamId = homeEntry.team.id;
       state.neutralSite = match.bestOf === 1;
@@ -1427,17 +1502,15 @@ function bindTournamentEvents() {
 }
 
 /* ============================================================================
-   TAB 3: WHO WOULD WIN? (100-GAME MONTE CARLO SIMULATOR LAB)
+   TAB 3: WHO WOULD WIN? (TEAM -> ORDERED YEAR PICKER)
    ============================================================================ */
 function renderLabTab() {
   const container = document.getElementById('tab-lab');
-  let awayPool = filterTeamsCatalog(state.teams, { era: state.labAwayFilter, seasonYear: state.labAwayYear });
-  if (awayPool.length === 0) awayPool = state.teams;
-  if (!awayPool.some((t) => t.id === state.labAwayId)) state.labAwayId = awayPool[0].id;
 
-  let homePool = filterTeamsCatalog(state.teams, { era: state.labHomeFilter, seasonYear: state.labHomeYear });
-  if (homePool.length === 0) homePool = state.teams;
-  if (!homePool.some((t) => t.id === state.labHomeId)) state.labHomeId = homePool[0].id;
+  const awayBuilt = buildOrderedYearSelectHtml(state.labAwayFranchise, state.labAwayId, 'all');
+  state.labAwayId = awayBuilt.validId;
+  const homeBuilt = buildOrderedYearSelectHtml(state.labHomeFranchise, state.labHomeId, 'all');
+  state.labHomeId = homeBuilt.validId;
 
   const awayTeam = getTeam(state.labAwayId);
   const homeTeam = getTeam(state.labHomeId);
@@ -1446,12 +1519,6 @@ function renderLabTab() {
     state.labResult = simulateMatchupLab(awayTeam, homeTeam, state.labGames, state.labNeutral);
   }
   const res = state.labResult;
-
-  const teamOptions = (pool, selectedId) => pool
-    .slice()
-    .sort((a, b) => (b.overall - a.overall) || a.fullName.localeCompare(b.fullName))
-    .map((t) => `<option value="${t.id}" ${t.id === selectedId ? 'selected' : ''}>[${t.overall} OVR] ${esc(t.fullName)}${t.record ? ` (${t.record})` : ''}</option>`)
-    .join('');
 
   const renderAvgTable = (team, avgs) => `
     <div class="card">
@@ -1491,39 +1558,26 @@ function renderLabTab() {
   container.innerHTML = `
     <div class="card" style="margin-bottom:18px;">
       <div class="section-title">
-        <span>📊 Who Would Win? — Multi-Game Full-Possession Monte Carlo Lab (All 1,792 Teams)</span>
+        <span>📊 Who Would Win? — Select Team &amp; Year in Order</span>
+        <button class="filter-pill" id="labFlipYearOrderBtn">⇅ Year Order: ${state.yearSortOrder === 'asc' ? '1947 → 2027' : '2027 → 1947'}</button>
       </div>
       <div style="display:grid;grid-template-columns:1fr auto 1fr auto;gap:12px;align-items:end;flex-wrap:wrap;">
         <div>
-          <div style="display:flex;gap:6px;margin-bottom:6px;">
-            <select id="labAwayEra" class="subfilter-select">
-              <option value="all" ${state.labAwayFilter === 'all' ? 'selected' : ''}>All Eras (1,792)</option>
-              <option value="classic" ${state.labAwayFilter === 'classic' ? 'selected' : ''}>2K Classics (138)</option>
-              <option value="yearly" ${state.labAwayFilter === 'yearly' ? 'selected' : ''}>Every Year (1947–2027)</option>
-              <option value="current" ${state.labAwayFilter === 'current' ? 'selected' : ''}>Current '27 (30)</option>
-              <option value="alltime" ${state.labAwayFilter === 'alltime' ? 'selected' : ''}>All-Time (30)</option>
-              <option value="allstar" ${state.labAwayFilter === 'allstar' ? 'selected' : ''}>All-Stars (8)</option>
-            </select>
-            <select id="labAwayYear" class="subfilter-select">${renderYearOptions(state.labAwayYear)}</select>
-          </div>
-          <select id="labAwaySelect" class="team-select" style="margin-bottom:0;">${teamOptions(awayPool, awayTeam.id)}</select>
+          <div style="font-size:0.72rem;font-weight:700;color:var(--text-2);margin-bottom:4px;">TEAM A — 1. FRANCHISE &amp; 2. YEAR</div>
+          <select id="labAwayFranchiseSelect" class="subfilter-select" style="margin-bottom:6px;padding:8px 10px;">
+            ${renderFranchiseSelectOptions(state.labAwayFranchise)}
+          </select>
+          <select id="labAwaySelect" class="team-select" style="margin-bottom:0;">${awayBuilt.html}</select>
         </div>
 
         <div style="padding-bottom:10px;font-family:var(--font-display);font-weight:700;color:var(--accent-red);">VS</div>
 
         <div>
-          <div style="display:flex;gap:6px;margin-bottom:6px;">
-            <select id="labHomeEra" class="subfilter-select">
-              <option value="all" ${state.labHomeFilter === 'all' ? 'selected' : ''}>All Eras (1,792)</option>
-              <option value="classic" ${state.labHomeFilter === 'classic' ? 'selected' : ''}>2K Classics (138)</option>
-              <option value="yearly" ${state.labHomeFilter === 'yearly' ? 'selected' : ''}>Every Year (1947–2027)</option>
-              <option value="current" ${state.labHomeFilter === 'current' ? 'selected' : ''}>Current '27 (30)</option>
-              <option value="alltime" ${state.labHomeFilter === 'alltime' ? 'selected' : ''}>All-Time (30)</option>
-              <option value="allstar" ${state.labHomeFilter === 'allstar' ? 'selected' : ''}>All-Stars (8)</option>
-            </select>
-            <select id="labHomeYear" class="subfilter-select">${renderYearOptions(state.labHomeYear)}</select>
-          </div>
-          <select id="labHomeSelect" class="team-select" style="margin-bottom:0;">${teamOptions(homePool, homeTeam.id)}</select>
+          <div style="font-size:0.72rem;font-weight:700;color:var(--text-2);margin-bottom:4px;">TEAM B — 1. FRANCHISE &amp; 2. YEAR</div>
+          <select id="labHomeFranchiseSelect" class="subfilter-select" style="margin-bottom:6px;padding:8px 10px;">
+            ${renderFranchiseSelectOptions(state.labHomeFranchise)}
+          </select>
+          <select id="labHomeSelect" class="team-select" style="margin-bottom:0;">${homeBuilt.html}</select>
         </div>
 
         <div style="display:flex;gap:8px;align-items:center;">
@@ -1580,18 +1634,20 @@ function renderLabTab() {
   `;
 
   const rerun = () => {
-    const aPool = filterTeamsCatalog(state.teams, { era: state.labAwayFilter, seasonYear: state.labAwayYear });
-    if (aPool.length && !aPool.some((t) => t.id === state.labAwayId)) state.labAwayId = aPool[0].id;
-    const hPool = filterTeamsCatalog(state.teams, { era: state.labHomeFilter, seasonYear: state.labHomeYear });
-    if (hPool.length && !hPool.some((t) => t.id === state.labHomeId)) state.labHomeId = hPool[0].id;
+    const ab = buildOrderedYearSelectHtml(state.labAwayFranchise, state.labAwayId, 'all');
+    state.labAwayId = ab.validId;
+    const hb = buildOrderedYearSelectHtml(state.labHomeFranchise, state.labHomeId, 'all');
+    state.labHomeId = hb.validId;
     state.labResult = simulateMatchupLab(getTeam(state.labAwayId), getTeam(state.labHomeId), state.labGames, state.labNeutral);
     renderLabTab();
   };
 
-  document.getElementById('labAwayEra')?.addEventListener('change', (e) => { state.labAwayFilter = e.target.value; rerun(); });
-  document.getElementById('labAwayYear')?.addEventListener('change', (e) => { state.labAwayYear = e.target.value; rerun(); });
-  document.getElementById('labHomeEra')?.addEventListener('change', (e) => { state.labHomeFilter = e.target.value; rerun(); });
-  document.getElementById('labHomeYear')?.addEventListener('change', (e) => { state.labHomeYear = e.target.value; rerun(); });
+  document.getElementById('labFlipYearOrderBtn')?.addEventListener('click', () => {
+    state.yearSortOrder = state.yearSortOrder === 'asc' ? 'desc' : 'asc';
+    renderLabTab();
+  });
+  document.getElementById('labAwayFranchiseSelect')?.addEventListener('change', (e) => { state.labAwayFranchise = e.target.value; rerun(); });
+  document.getElementById('labHomeFranchiseSelect')?.addEventListener('change', (e) => { state.labHomeFranchise = e.target.value; rerun(); });
   document.getElementById('labAwaySelect')?.addEventListener('change', (e) => { state.labAwayId = e.target.value; rerun(); });
   document.getElementById('labHomeSelect')?.addEventListener('change', (e) => { state.labHomeId = e.target.value; rerun(); });
   document.getElementById('labCountSelect')?.addEventListener('change', (e) => { state.labGames = Number(e.target.value); renderLabTab(); });
@@ -1600,7 +1656,7 @@ function renderLabTab() {
 }
 
 /* ============================================================================
-   TAB 4: 1,792-TEAM ROSTER DATABASE & PLAYER RATING EDITOR
+   TAB 4: 1,792-TEAM ROSTER DATABASE (SELECT TEAM -> ORDERED YEARS LIST)
    ============================================================================ */
 function openPlayerEditorModal(teamId, playerId) {
   const team = getTeam(teamId);
@@ -1712,6 +1768,7 @@ function openPlayerEditorModal(teamId, playerId) {
     saveTeamRosterOverride(team.id, team.players);
     saveTeamRosterOverride(destTeam.id, destTeam.players);
 
+    state.rosterFranchise = getFranchiseCodeForTeam(destTeam);
     state.selectedRosterTeamId = destTeam.id;
     document.getElementById('modalOverlay').classList.add('hidden');
     renderRostersTab();
@@ -1721,31 +1778,53 @@ function openPlayerEditorModal(teamId, playerId) {
 function renderRostersTab() {
   const container = document.getElementById('tab-rosters');
 
-  const allMatches = filterTeamsCatalog(state.teams, {
-    era: state.rosterEraFilter,
-    seasonYear: state.rosterYear,
-    franchise: state.rosterFranchise,
-    query: state.rosterSearch
-  }).sort((a, b) => (b.overall - a.overall) || ((b.seasonYear || 0) - (a.seasonYear || 0)) || a.fullName.localeCompare(b.fullName));
+  let sidebarTeams = [];
+  if (state.rosterSearch.trim()) {
+    // Global search across all 1,792 rosters ordered by year!
+    sidebarTeams = filterTeamsCatalog(state.teams, { query: state.rosterSearch })
+      .sort((a, b) => {
+        const ya = a.seasonYear || 9999;
+        const yb = b.seasonYear || 9999;
+        return state.yearSortOrder === 'asc' ? ya - yb : yb - ya;
+      });
+  } else {
+    const ordered = getRostersForFranchiseOrdered(state.teams, state.rosterFranchise, {
+      sortOrder: state.yearSortOrder,
+      filterMode: state.rosterFilterMode
+    });
+    if (ordered.currentTeam && state.rosterFilterMode !== 'champ') sidebarTeams.push(ordered.currentTeam);
+    if (ordered.alltimeTeam && state.rosterFilterMode !== 'champ') sidebarTeams.push(ordered.alltimeTeam);
+    for (const s of ordered.seasons) {
+      if (!sidebarTeams.some((x) => x.id === s.id)) sidebarTeams.push(s);
+    }
+  }
 
-  const activeTeam = allMatches.find((t) => t.id === state.selectedRosterTeamId) || allMatches[0] || state.teams[0];
+  const activeTeam = sidebarTeams.find((t) => t.id === state.selectedRosterTeamId) || sidebarTeams[0] || state.teams[0];
   if (activeTeam) state.selectedRosterTeamId = activeTeam.id;
 
-  // Cap rendered sidebar buttons at 300 at a time for ultra-smooth DOM performance (filters narrow immediately!)
-  const shownTeams = allMatches.slice(0, 300);
+  const shownTeams = sidebarTeams.slice(0, 300);
 
-  const teamButtons = shownTeams.map((t) => `
-    <button class="team-list-btn ${t.id === activeTeam?.id ? 'active' : ''}" data-rteam="${t.id}">
-      <div style="display:flex;align-items:center;gap:9px;min-width:0;">
-        <span class="color-dot" style="background:${t.color};width:11px;height:11px;"></span>
-        <div style="min-width:0;">
-          <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.fullName)}</div>
-          <div style="font-size:0.69rem;color:var(--text-2);">${esc(t.eraLabel)} • OFF ${t.offense} / DEF ${t.defense}</div>
+  const teamButtons = shownTeams.map((t) => {
+    const titleStr = t.eraType === 'alltime'
+      ? `★ ${t.fullName}`
+      : t.eraType === 'current'
+        ? `● 2026-27 ${t.fullName} (Current)`
+        : t.eraType === 'allstar'
+          ? t.fullName
+          : `${t.seasonLabel} — ${t.name}`;
+    return `
+      <button class="team-list-btn ${t.id === activeTeam?.id ? 'active' : ''}" data-rteam="${t.id}">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+          <span class="color-dot" style="background:${t.color};width:11px;height:11px;"></span>
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:0.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(titleStr)}</div>
+            <div style="font-size:0.69rem;color:var(--text-2);">${esc(t.eraLabel)} • OFF ${t.offense} / DEF ${t.defense}</div>
+          </div>
         </div>
-      </div>
-      ${renderOvrBadge(t.overall)}
-    </button>
-  `).join('');
+        ${renderOvrBadge(t.overall)}
+      </button>
+    `;
+  }).join('');
 
   const playerCards = activeTeam ? activeTeam.players.map((p, idx) => `
     <div class="player-card" data-edit-player="${p.id}">
@@ -1779,29 +1858,32 @@ function renderRostersTab() {
     <div class="rosters-layout">
       <div class="card">
         <div class="section-title">
-          <span>Rosters (${allMatches.length} Match${allMatches.length === 1 ? '' : 'es'})</span>
+          <span>2K27 Rosters (${sidebarTeams.length})</span>
           <button class="btn btn-sm" id="resetDefaultRostersBtn" title="Restore official NBA 2K27 ratings">↺ Reset</button>
         </div>
 
-        <input type="search" id="rosterSearchInput" class="search-input" placeholder="Search team, year, or player (e.g. 1996, Wilt, Sonics)..." value="${esc(state.rosterSearch)}" style="margin-bottom:8px;" />
-
-        <div class="subfilter-row">
-          <select id="rosterYearSelect" class="subfilter-select">${renderYearOptions(state.rosterYear)}</select>
-          <select id="rosterFranchiseSelect" class="subfilter-select">${renderFranchiseOptions(state.rosterFranchise)}</select>
+        <div class="picker-step-box">
+          <div class="picker-step-label">
+            <span>1. Select Team / Franchise</span>
+          </div>
+          <select id="rosterFranchiseSelect" class="team-select">
+            ${renderFranchiseSelectOptions(state.rosterFranchise)}
+          </select>
         </div>
 
-        <div class="filter-pills" id="rosterEraGroup" style="margin-bottom:12px;">
-          <button class="filter-pill ${state.rosterEraFilter === 'classic' ? 'active' : ''}" data-rera="classic">2K Classics (138)</button>
-          <button class="filter-pill ${state.rosterEraFilter === 'yearly' ? 'active' : ''}" data-rera="yearly">Every Year '47–'27</button>
-          <button class="filter-pill ${state.rosterEraFilter === 'current' ? 'active' : ''}" data-rera="current">Current '27</button>
-          <button class="filter-pill ${state.rosterEraFilter === 'alltime' ? 'active' : ''}" data-rera="alltime">All-Time</button>
-          <button class="filter-pill ${state.rosterEraFilter === 'allstar' ? 'active' : ''}" data-rera="allstar">All-Stars</button>
-          <button class="filter-pill ${state.rosterEraFilter === 'all' ? 'active' : ''}" data-rera="all">All (1,792)</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+          <div class="filter-pills" id="rosterFilterModeGroup">
+            <button class="filter-pill ${state.rosterFilterMode === 'all' ? 'active' : ''}" data-rfmode="all">All Years</button>
+            <button class="filter-pill ${state.rosterFilterMode === 'classic' ? 'active' : ''}" data-rfmode="classic">2K Classics</button>
+            <button class="filter-pill ${state.rosterFilterMode === 'champ' ? 'active' : ''}" data-rfmode="champ">🏆 Champs</button>
+          </div>
+          <button class="filter-pill" id="rosterFlipOrderBtn">⇅ ${state.yearSortOrder === 'asc' ? '1947 → 2027' : '2027 → 1947'}</button>
         </div>
+
+        <input type="search" id="rosterSearchInput" class="search-input" placeholder="Or search any player/year across all teams..." value="${esc(state.rosterSearch)}" style="margin-bottom:10px;" />
 
         <div class="team-list-scroll">
           ${teamButtons}
-          ${allMatches.length > 300 ? `<div style="font-size:0.73rem;color:var(--text-2);text-align:center;padding:8px;">Showing top 300 of ${allMatches.length} — filter by Year, Franchise, or Search above to narrow!</div>` : ''}
         </div>
       </div>
 
@@ -1836,6 +1918,24 @@ function renderRostersTab() {
     </div>
   `;
 
+  document.getElementById('rosterFranchiseSelect')?.addEventListener('change', (e) => {
+    state.rosterFranchise = e.target.value;
+    state.rosterSearch = '';
+    renderRostersTab();
+  });
+
+  document.querySelectorAll('#rosterFilterModeGroup [data-rfmode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.rosterFilterMode = btn.dataset.rfmode;
+      renderRostersTab();
+    });
+  });
+
+  document.getElementById('rosterFlipOrderBtn')?.addEventListener('click', () => {
+    state.yearSortOrder = state.yearSortOrder === 'asc' ? 'desc' : 'asc';
+    renderRostersTab();
+  });
+
   const searchEl = document.getElementById('rosterSearchInput');
   searchEl?.addEventListener('input', (e) => {
     state.rosterSearch = e.target.value;
@@ -1846,22 +1946,6 @@ function renderRostersTab() {
       nextInput.focus();
       nextInput.setSelectionRange(pos, pos);
     }
-  });
-
-  document.getElementById('rosterYearSelect')?.addEventListener('change', (e) => {
-    state.rosterYear = e.target.value;
-    renderRostersTab();
-  });
-  document.getElementById('rosterFranchiseSelect')?.addEventListener('change', (e) => {
-    state.rosterFranchise = e.target.value;
-    renderRostersTab();
-  });
-
-  document.querySelectorAll('#rosterEraGroup [data-rera]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.rosterEraFilter = btn.dataset.rera;
-      renderRostersTab();
-    });
   });
 
   document.querySelectorAll('[data-rteam]').forEach((btn) => {
@@ -1878,16 +1962,14 @@ function renderRostersTab() {
   });
 
   document.getElementById('playWithTeamAwayBtn')?.addEventListener('click', () => {
-    state.awayFilter = 'all';
-    state.awayYear = 'all';
-    state.awayFranchise = 'all';
+    state.awayFranchise = getFranchiseCodeForTeam(activeTeam);
+    state.awayFilterMode = 'all';
     state.awayTeamId = activeTeam.id;
     switchTab('game');
   });
   document.getElementById('playWithTeamHomeBtn')?.addEventListener('click', () => {
-    state.homeFilter = 'all';
-    state.homeYear = 'all';
-    state.homeFranchise = 'all';
+    state.homeFranchise = getFranchiseCodeForTeam(activeTeam);
+    state.homeFilterMode = 'all';
     state.homeTeamId = activeTeam.id;
     switchTab('game');
   });

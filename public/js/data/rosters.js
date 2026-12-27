@@ -293,6 +293,103 @@ export function getAllSeasonYears() {
   return yrs;
 }
 
+/**
+ * Cleanly organized Franchise / Group choices for the Step-1 Team Selector
+ */
+export function getFranchiseGroups() {
+  const nba30 = [...FRANCHISES]
+    .sort((a, b) => `${a.city} ${a.name}`.localeCompare(`${b.city} ${b.name}`))
+    .map((f) => {
+      const historyHint = {
+        ATL: 'St. Louis / Milwaukee Hawks',
+        BKN: 'New Jersey / New York Nets',
+        CHA: 'Hornets / Bobcats',
+        DET: 'Fort Wayne Pistons',
+        GSW: 'Philadelphia / SF Warriors',
+        HOU: 'San Diego Rockets',
+        LAC: 'Buffalo Braves / SD Clippers',
+        LAL: 'Minneapolis Lakers',
+        MEM: 'Vancouver Grizzlies',
+        NOP: 'New Orleans Hornets',
+        OKC: 'Seattle SuperSonics',
+        PHI: 'Syracuse Nationals',
+        SAC: 'Royals / KC Kings',
+        UTA: 'New Orleans Jazz',
+        WAS: 'Washington / Baltimore Bullets'
+      }[f.code];
+      return {
+        code: f.code,
+        label: `${f.city} ${f.name}`,
+        subLabel: historyHint ? `incl. ${historyHint}` : `${f.conf}ern Conference`,
+        color: f.color
+      };
+    });
+
+  return {
+    special: [
+      { code: 'ALLSTAR', label: '⭐ All-Stars & Decade All-Stars (60s–10s, East/West)', subLabel: '8 All-Star Rosters', color: '#e11d48' },
+      { code: 'DEF', label: '🏛 Vintage BAA / Early NBA Teams (1946–1955)', subLabel: 'Stags, Capitols, Bombers & more', color: '#1e3a8a' }
+    ],
+    franchises: nba30
+  };
+}
+
+/**
+ * Return all rosters belonging to a selected Franchise (or Special Group) sorted cleanly by Year in order!
+ * sortOrder: 'desc' (2026-27 -> 1946-47) or 'asc' (1946-47 -> 2026-27)
+ */
+export function getRostersForFranchiseOrdered(teams, franchiseCode, { sortOrder = 'desc', filterMode = 'all' } = {}) {
+  if (franchiseCode === 'ALLSTAR') {
+    const decadeRank = {
+      'as-east': 1,
+      'as-west': 2,
+      'as-60s': 3,
+      'as-70s': 4,
+      'as-80s': 5,
+      'as-90s': 6,
+      'as-00s': 7,
+      'as-10s': 8
+    };
+    const list = teams
+      .filter((t) => t.eraType === 'allstar')
+      .sort((a, b) => (decadeRank[a.id] || 99) - (decadeRank[b.id] || 99));
+    return { featured: [], seasons: sortOrder === 'asc' ? list : list };
+  }
+
+  const matching = teams.filter((t) => t.lineageCode === franchiseCode);
+  const alltimeTeam = matching.find((t) => t.eraType === 'alltime') || null;
+  const currentTeam = matching.find((t) => t.eraType === 'current') || null;
+
+  let yearly = matching.filter((t) => t.isYearly);
+  if (filterMode === 'classic') {
+    yearly = yearly.filter((t) => t.isClassic || t.eraType === 'current');
+  } else if (filterMode === 'champ') {
+    yearly = yearly.filter((t) => t.isChampion);
+  }
+
+  yearly.sort((a, b) => {
+    const ya = a.seasonYear || 0;
+    const yb = b.seasonYear || 0;
+    if (ya !== yb) {
+      return sortOrder === 'asc' ? ya - yb : yb - ya;
+    }
+    return a.fullName.localeCompare(b.fullName);
+  });
+
+  const featured = [];
+  if (alltimeTeam && filterMode !== 'champ') featured.push(alltimeTeam);
+  if (currentTeam && filterMode === 'classic') {
+    // Current is already in yearly when filterMode === 'classic'
+  }
+
+  return {
+    alltimeTeam,
+    currentTeam,
+    featured,
+    seasons: yearly
+  };
+}
+
 export function loadTeams() {
   const defaults = buildDefaultTeams();
   if (typeof localStorage === 'undefined') return defaults;
